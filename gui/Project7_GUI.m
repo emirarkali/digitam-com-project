@@ -52,8 +52,9 @@ function fig = Project7_GUI()
     ctrlPanel = uipanel(mainGrid, 'Title', 'System Controls & Parameters', ...
                         'FontSize', 13, 'FontWeight', 'bold', ...
                         'BackgroundColor', [1 1 1]);
-    ctrlGrid = uigridlayout(ctrlPanel, [14 1]);
-    ctrlGrid.RowHeight = {30, 32, 28, 30, 28, 30, 36, 36, 32, 32, 32, '1x', 36, 25};
+    ctrlGrid = uigridlayout(ctrlPanel, [13 1]);
+    ctrlGrid.RowHeight = {30, 32, 28, 30, 28, 30, 36, 36, 32, 32, 160, 36, '1x'};
+    ctrlGrid.Scrollable = 'on';
     ctrlGrid.Padding = [10 10 10 10];
     ctrlGrid.RowSpacing = 8;
 
@@ -279,7 +280,11 @@ function fig = Project7_GUI()
             btnExportAudio.Enable = 'on';
             btnExportCsv.Enable = 'on';
 
-            statusLabel.Text = 'Simulation finished successfully.';
+            if strcmp(res.audioMeta.sourceType, 'synthetic_fallback')
+                statusLabel.Text = 'Microphone failed. Used synthetic audio.';
+            else
+                statusLabel.Text = 'Simulation finished successfully.';
+            end
         catch ME
             statusLabel.Text = ['Error: ' ME.message];
             uialert(fig, ME.message, 'Simulation Failed');
@@ -365,7 +370,12 @@ function fig = Project7_GUI()
 
     function onPlayOrig(~, ~)
         if ~isempty(guiState.lastResults)
-            sound(guiState.lastResults.audioIn, guiState.lastResults.fs);
+            res = guiState.lastResults;
+            if isfield(res.audioMeta, 'microphoneRecording')
+                sound(res.audioMeta.microphoneRecording, res.audioMeta.originalFs);
+            else
+                sound(res.audioIn, res.fs);
+            end
             statusLabel.Text = 'Playing original audio...';
         end
     end

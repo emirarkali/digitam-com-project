@@ -59,11 +59,15 @@ function [audio, fs, metadata] = audio_input(source, fsTarget, durationSec)
         elseif strcmpi(sourceStr, 'mic')
             % Microphone input
             try
-                recObj = audiorecorder(fsTarget, 16, 1);
+                recObj = audiorecorder(48000, 16, 1);
                 disp(['Recording ' num2str(durationSec) ' seconds from microphone...']);
                 recordblocking(recObj, durationSec);
                 rawAudio = getaudiodata(recObj, 'double');
-                fsRaw = fsTarget;
+                if isempty(rawAudio)
+                    error('audio_input:EmptyRecording', 'Microphone returned no samples.');
+                end
+                fsRaw = recObj.SampleRate;
+                metadata.microphoneRecording = rawAudio;
                 metadata.filePath = 'microphone';
             catch ME
                 warning(['Microphone recording failed: ' ME.message '. Falling back to synthetic audio.']);
@@ -98,6 +102,18 @@ function [audio, fs, metadata] = audio_input(source, fsTarget, durationSec)
 
     metadata.originalFs = fsRaw;
     metadata.originalNumSamples = length(rawAudio);
+
+    % Band-limit microphone audio before reducing its sample rate.
+    if isfield(metadata, 'microphoneRecording') && fsRaw > fsTarget
+        offsets = (-64:64)';
+        cutoff = 0.45 * fsTarget / fsRaw;
+        kernel = zeros(size(offsets));
+        nonzero = offsets ~= 0;
+        kernel(nonzero) = sin(2 * pi * cutoff * offsets(nonzero)) ./ (pi * offsets(nonzero));
+        kernel(~nonzero) = 2 * cutoff;
+        kernel = kernel .* (0.5 + 0.5 * cos(pi * offsets / 64));
+        rawAudio = conv(rawAudio, kernel / sum(kernel), 'same');
+    end
 
     % Resample if necessary using base MATLAB polyphase-like sinc/pchip interpolation
     if fsRaw ~= fsTarget
