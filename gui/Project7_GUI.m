@@ -7,7 +7,7 @@ function fig = Project7_GUI()
 %   - Simulation actions: Single-run execution, full 0-10 dB BER Monte Carlo sweep.
 %   - Visualizations: Audio waveforms, QPSK constellation, BER vs SNR curves, DM/ADM.
 %   - Audio playback: Listen to original vs received/reconstructed audio.
-%   - Export: Export audio to WAV, simulation results to CSV, figures to PNG.
+%   - Export: Export audio to WAV, and BER sweep results to CSV.
 %
 % Syntax:
 %   fig = Project7_GUI()
@@ -22,149 +22,166 @@ function fig = Project7_GUI()
     end
     addpath(genpath(fullfile(projectRoot, 'src')));
 
-    % Global GUI state container
-    guiState = struct();
-    guiState.projectRoot = projectRoot;
-    guiState.audioSource = 'synthetic';
-    guiState.customWavPath = '';
-    guiState.fs = 8000;
-    guiState.duration = 2.0; % Default 2 seconds for interactive responsiveness
-    guiState.pcmBits = 8;
-    guiState.mu = 255;
-    guiState.snrDB = 6.0;
-    guiState.lastResults = [];
-    guiState.lastSweepResults = [];
-    guiState.playerOrig = [];
-    guiState.playerRec = [];
+    guiState = struct('fs', 8000, 'duration', 2, 'mu', 255, ...
+                      'lastResults', [], 'lastSweepResults', []);
 
-    % Create Main Window
-    fig = uifigure('Name', 'Project 7: Digital Communication System (PCM + SECDED + QPSK)', ...
-                    'Position', [100 80 1150 720], ...
-                    'Color', [0.96 0.97 0.98]);
+    ink = [0.10 0.17 0.27];
+    muted = [0.29 0.36 0.46];
+    canvas = [0.94 0.96 0.98];
+    white = [1 1 1];
+    accent = [0.08 0.34 0.67];
+    teal = [0.00 0.44 0.40];
 
-    % Main 2-column Grid Layout (Left: Controls, Right: Visualizations)
-    mainGrid = uigridlayout(fig, [1 2]);
-    mainGrid.ColumnWidth = {340, '1x'};
-    mainGrid.Padding = [15 15 15 15];
-    mainGrid.ColumnSpacing = 15;
+    fig = uifigure('Name', 'Dijital haberleşme laboratuvarı', ...
+                   'Position', [75 60 1160 740], 'Color', canvas);
 
-    %% ================= LEFT CONTROL PANEL =================
-    ctrlPanel = uipanel(mainGrid, 'Title', 'System Controls & Parameters', ...
-                        'FontSize', 13, 'FontWeight', 'bold', ...
-                        'BackgroundColor', [1 1 1]);
-    ctrlGrid = uigridlayout(ctrlPanel, [13 1]);
-    ctrlGrid.RowHeight = {30, 32, 28, 30, 28, 30, 36, 36, 32, 32, 160, 36, '1x'};
+    mainGrid = uigridlayout(fig, [3 2]);
+    mainGrid.RowHeight = {65, '1x', 36};
+    mainGrid.ColumnWidth = {326, '1x'};
+    mainGrid.Padding = [16 12 16 12];
+    mainGrid.RowSpacing = 10;
+    mainGrid.ColumnSpacing = 14;
+    mainGrid.BackgroundColor = canvas;
+
+    header = uigridlayout(mainGrid, [2 1]);
+    header.Layout.Row = 1;
+    header.Layout.Column = [1 2];
+    header.RowHeight = {33, 20};
+    header.Padding = [12 5 12 5];
+    header.RowSpacing = 0;
+    header.BackgroundColor = ink;
+    uilabel(header, 'Text', 'Dijital haberleşme laboratuvarı', ...
+            'FontSize', 23, 'FontWeight', 'bold', 'FontColor', white);
+    uilabel(header, 'Text', 'Ses iletimi  /  PCM · SECDED · QPSK', ...
+            'FontColor', [0.76 0.84 0.93], 'FontSize', 12);
+
+    ctrlGrid = uigridlayout(mainGrid, [14 1]);
+    ctrlGrid.Layout.Row = 2;
+    ctrlGrid.Layout.Column = 1;
+    ctrlGrid.RowHeight = {24, 30, 30, 30, 20, 30, 22, 33, 38, 32, 24, 32, 32, '1x'};
     ctrlGrid.Scrollable = 'on';
-    ctrlGrid.Padding = [10 10 10 10];
-    ctrlGrid.RowSpacing = 8;
+    ctrlGrid.Padding = [14 11 14 11];
+    ctrlGrid.RowSpacing = 6;
+    ctrlGrid.BackgroundColor = white;
 
-    % 1. Audio Source Selection
-    uilabel(ctrlGrid, 'Text', '1. Audio Input Source:', 'FontWeight', 'bold');
+    uilabel(ctrlGrid, 'Text', 'Ses kaynağı', 'FontSize', 16, 'FontWeight', 'bold', 'FontColor', ink);
     sourceDropdown = uidropdown(ctrlGrid, ...
-        'Items', {'Deterministic Synthetic Speech', 'Select WAV File...', 'Microphone Recording (2s)'}, ...
-        'Value', 'Deterministic Synthetic Speech', ...
+        'Items', {'Örnek ses', 'WAV dosyası', 'Mikrofon (2 sn)'}, ...
+        'ItemsData', {'synthetic', 'wav', 'mic'}, 'Value', 'synthetic', ...
         'ValueChangedFcn', @onSourceChanged);
+    fileGrid = uigridlayout(ctrlGrid, [1 2]);
+    fileGrid.ColumnWidth = {'1x', 82};
+    fileGrid.Padding = [0 0 0 0];
+    pathField = uieditfield(fileGrid, 'text', 'Placeholder', '/klasör/ses.wav', ...
+        'Tooltip', 'WAV dosyasının tam yolunu yapıştırabilirsin.', 'Enable', 'off');
+    browseButton = uibutton(fileGrid, 'Text', 'WAV seç…', 'ButtonPushedFcn', @onBrowseWav);
+    sourceHint = uilabel(ctrlGrid, 'Text', 'Hazır örnek sinyal kullanılır.', ...
+        'FontColor', muted, 'WordWrap', 'on');
 
-    % 2. PCM Quantization Resolution
-    uilabel(ctrlGrid, 'Text', '2. PCM Quantization (mu = 255):', 'FontWeight', 'bold');
-    pcmDropdown = uidropdown(ctrlGrid, ...
-        'Items', {'8-bit Uniform (256 levels)', '4-bit Uniform (16 levels)', '3-bit Uniform (8 levels)'}, ...
-        'Value', '8-bit Uniform (256 levels)', ...
-        'ValueChangedFcn', @onPcmChanged);
-
-    % 3. Channel SNR Setting
-    snrLabel = uilabel(ctrlGrid, 'Text', sprintf('3. Channel SNR: 6.0 dB (Es/N0)'), 'FontWeight', 'bold');
-    snrSlider = uislider(ctrlGrid, 'Limits', [0 10], 'Value', 6.0, ...
-                         'MajorTicks', 0:1:10, 'MinorTicks', 0:0.5:10, ...
-                         'ValueChangedFcn', @onSnrChanged);
+    uilabel(ctrlGrid, 'Text', 'Ses çözünürlüğü (PCM)', 'FontWeight', 'bold', 'FontColor', ink);
+    pcmDropdown = uidropdown(ctrlGrid, 'Items', {'8 bit · 256 seviye', '4 bit · 16 seviye', ...
+        '3 bit · 8 seviye'}, 'ItemsData', [8 4 3], 'Value', 8);
+    snrLabel = uilabel(ctrlGrid, 'Text', 'Kanal SNR: 6.0 dB (Es/N₀)', ...
+        'FontWeight', 'bold', 'FontColor', ink, ...
+        'Tooltip', 'Düşük SNR daha gürültülü kanal demektir.');
+    snrSlider = uislider(ctrlGrid, 'Limits', [0 10], 'Value', 6, 'MajorTicks', 0:2:10, ...
+        'MinorTicks', 0:10, 'ValueChangedFcn', @onSnrChanged);
 
     % 4. Simulation Action Buttons
-    btnRunSingle = uibutton(ctrlGrid, 'push', 'Text', 'Run Single Simulation', ...
-                            'FontWeight', 'bold', 'BackgroundColor', [0.12 0.53 0.90], ...
+    btnRunSingle = uibutton(ctrlGrid, 'push', 'Text', 'Simülasyonu başlat', ...
+                            'FontWeight', 'bold', 'BackgroundColor', accent, ...
                             'FontColor', [1 1 1], 'ButtonPushedFcn', @onRunSingle);
 
-    btnRunSweep = uibutton(ctrlGrid, 'push', 'Text', 'Run 0–10 dB BER Sweep', ...
-                           'FontWeight', 'bold', 'BackgroundColor', [0.20 0.65 0.35], ...
+    btnRunSweep = uibutton(ctrlGrid, 'push', 'Text', '0–10 dB hata oranı taraması', ...
+                           'FontWeight', 'bold', 'BackgroundColor', teal, ...
                            'FontColor', [1 1 1], 'ButtonPushedFcn', @onRunSweep);
 
+    uilabel(ctrlGrid, 'Text', 'Dinle ve kaydet', 'FontSize', 16, ...
+        'FontWeight', 'bold', 'FontColor', ink);
     % 5. Audio Playback Buttons
     playGrid = uigridlayout(ctrlGrid, [1 2]);
     playGrid.Padding = [0 0 0 0];
-    btnPlayOrig = uibutton(playGrid, 'push', 'Text', 'Play Original', ...
+    btnPlayOrig = uibutton(playGrid, 'push', 'Text', 'Girişi dinle', ...
                            'ButtonPushedFcn', @onPlayOrig, 'Enable', 'off');
-    btnPlayRec = uibutton(playGrid, 'push', 'Text', 'Play Received', ...
+    btnPlayRec = uibutton(playGrid, 'push', 'Text', 'Alınan sesi dinle', ...
                           'ButtonPushedFcn', @onPlayRec, 'Enable', 'off');
 
     % 6. Export Options
     exportGrid = uigridlayout(ctrlGrid, [1 2]);
     exportGrid.Padding = [0 0 0 0];
-    btnExportAudio = uibutton(exportGrid, 'push', 'Text', 'Export WAV', ...
+    btnExportAudio = uibutton(exportGrid, 'push', 'Text', 'Alınan sesi kaydet', ...
                              'ButtonPushedFcn', @onExportAudio, 'Enable', 'off');
-    btnExportCsv = uibutton(exportGrid, 'push', 'Text', 'Export CSV Data', ...
+    btnExportCsv = uibutton(exportGrid, 'push', 'Text', 'BER tablosunu kaydet', ...
                            'ButtonPushedFcn', @onExportCsv, 'Enable', 'off');
 
-    % 7. Metrics & Diagnostics Panel
-    metricsPanel = uipanel(ctrlGrid, 'Title', 'Real-time Metrics', ...
-                           'FontSize', 11, 'FontWeight', 'bold', 'BackgroundColor', [0.98 0.98 0.99]);
-    metricsGrid = uigridlayout(metricsPanel, [6 1]);
-    metricsGrid.RowHeight = {18, 18, 18, 18, 18, 18};
-    metricsGrid.Padding = [6 6 6 6];
-    metricsGrid.RowSpacing = 2;
+    resultGrid = uigridlayout(mainGrid, [3 1]);
+    resultGrid.Layout.Row = 2;
+    resultGrid.Layout.Column = 2;
+    resultGrid.RowHeight = {22, 102, '1x'};
+    resultGrid.Padding = [0 0 0 0];
+    resultGrid.RowSpacing = 7;
+    resultGrid.BackgroundColor = canvas;
+    resultLabel = uilabel(resultGrid, 'FontWeight', 'bold', 'FontColor', ink);
 
-    lblInput = uilabel(metricsGrid, 'Text', 'Signal: Ready for input');
-    lblSQNR = uilabel(metricsGrid, 'Text', 'End-to-End SQNR: -- dB');
-    lblCodedBER = uilabel(metricsGrid, 'Text', 'Coded-Bit BER: --');
-    lblInfoBER = uilabel(metricsGrid, 'Text', 'Info-Bit BER: --');
-    lblCorrected = uilabel(metricsGrid, 'Text', 'SECDED Corrected: -- blocks');
-    lblUncorr = uilabel(metricsGrid, 'Text', 'Uncorrectable: -- blocks');
+    metricsGrid = uigridlayout(resultGrid, [3 2]);
+    metricsGrid.RowHeight = {25, 25, 25};
+    metricsGrid.Padding = [12 6 12 6];
+    metricsGrid.RowSpacing = 3;
+    metricsGrid.BackgroundColor = white;
+    lblInput = uilabel(metricsGrid);
+    lblSQNR = uilabel(metricsGrid, 'FontWeight', 'bold', 'Tooltip', 'Geri gelen sesin girişe yakınlığı. Yüksek değer daha iyi.');
+    lblCodedBER = uilabel(metricsGrid);
+    lblInfoBER = uilabel(metricsGrid, 'FontWeight', 'bold', 'Tooltip', 'Hata düzeltmeden sonra yanlış kalan bilgi bitlerinin oranı.');
+    lblCorrected = uilabel(metricsGrid);
+    lblUncorr = uilabel(metricsGrid);
 
-    % 8. Status & Progress Label
-    statusLabel = uilabel(ctrlGrid, 'Text', 'Ready.', ...
-                          'FontWeight', 'bold', 'FontColor', [0.2 0.2 0.2]);
+    statusLabel = uilabel(mainGrid, 'Text', 'Hazır', 'FontWeight', 'bold', ...
+                          'FontColor', ink, 'BackgroundColor', white, 'WordWrap', 'on');
+    statusLabel.Layout.Row = 3;
+    statusLabel.Layout.Column = [1 2];
 
-    %% ================= RIGHT VISUALIZATION PANEL =================
-    vizPanel = uitabgroup(mainGrid);
+    vizPanel = uitabgroup(resultGrid);
 
     % Tab 1: Waveforms
-    tabWaveforms = uitab(vizPanel, 'Title', 'Audio Waveforms');
+    tabWaveforms = uitab(vizPanel, 'Title', 'Ses dalgaları');
     gridWaveforms = uigridlayout(tabWaveforms, [1 1]);
     axWaveforms = uiaxes(gridWaveforms);
-    title(axWaveforms, 'Time-Domain Audio Signals (First 50 ms)');
-    xlabel(axWaveforms, 'Time (ms)');
-    ylabel(axWaveforms, 'Normalized Amplitude');
+    title(axWaveforms, 'Ses sinyalleri · ilk 50 ms');
+    xlabel(axWaveforms, 'Zaman (ms)');
+    ylabel(axWaveforms, 'Normalize genlik');
     grid(axWaveforms, 'on');
 
     % Tab 2: QPSK Constellation
-    tabConst = uitab(vizPanel, 'Title', 'QPSK Constellation');
+    tabConst = uitab(vizPanel, 'Title', 'QPSK noktaları');
     gridConst = uigridlayout(tabConst, [1 1]);
     axConst = uiaxes(gridConst);
-    title(axConst, 'Gray-Mapped QPSK In-Phase & Quadrature');
-    xlabel(axConst, 'In-Phase (I)');
-    ylabel(axConst, 'Quadrature (Q)');
+    title(axConst, 'Gray kodlu QPSK noktaları');
+    xlabel(axConst, 'Eş faz (I)');
+    ylabel(axConst, 'Dik faz (Q)');
     grid(axConst, 'on');
     axis(axConst, 'equal');
     xlim(axConst, [-2 2]); ylim(axConst, [-2 2]);
 
     % Tab 3: BER vs SNR
-    tabBER = uitab(vizPanel, 'Title', 'BER vs SNR Sweep');
+    tabBER = uitab(vizPanel, 'Title', 'Hata oranı (BER)');
     gridBER = uigridlayout(tabBER, [1 1]);
     axBER = uiaxes(gridBER);
-    title(axBER, 'Bit Error Rate Performance: Coded vs Uncoded QPSK');
-    xlabel(axBER, 'Channel SNR (Es/N0 in dB)');
-    ylabel(axBER, 'Bit Error Rate (BER)');
+    title(axBER, 'Grafik için 0–10 dB taramasını başlat');
+    xlabel(axBER, 'Kanal SNR (Es/N₀, dB)');
+    ylabel(axBER, 'Bit hata oranı (BER)');
     grid(axBER, 'on');
 
     % Tab 4: DM vs ADM
-    tabDM = uitab(vizPanel, 'Title', 'DM vs ADM Comparison');
+    tabDM = uitab(vizPanel, 'Title', 'DM / ADM');
     gridDM = uigridlayout(tabDM, [2 1]);
     axDM1 = uiaxes(gridDM);
-    title(axDM1, 'Linear DM vs Adaptive DM Waveform Tracking');
-    xlabel(axDM1, 'Time (ms)'); ylabel(axDM1, 'Amplitude');
+    title(axDM1, 'Sinyal takibi');
+    xlabel(axDM1, 'Zaman (ms)'); ylabel(axDM1, 'Genlik');
     grid(axDM1, 'on');
 
     axDM2 = uiaxes(gridDM);
-    title(axDM2, 'Tracking Error: Linear DM (Slope Overload) vs ADM');
-    xlabel(axDM2, 'Time (ms)'); ylabel(axDM2, 'Error');
+    title(axDM2, 'Sinyal takip hatası');
+    xlabel(axDM2, 'Zaman (ms)'); ylabel(axDM2, 'Error');
     grid(axDM2, 'on');
 
     % Initialize with a fast synthetic smoke test
@@ -176,118 +193,146 @@ function fig = Project7_GUI()
 
     %% ================= CALLBACK IMPLEMENTATIONS =================
 
-    function onSourceChanged(src, ~)
-        val = src.Value;
-        if contains(val, 'Synthetic')
-            guiState.audioSource = 'synthetic';
-            statusLabel.Text = 'Selected: Synthetic multitone audio.';
-        elseif contains(val, 'WAV')
-            [fileName, pathName] = uigetfile('*.wav', 'Select Input Audio File', ...
-                                             fullfile(projectRoot, 'data', 'input'));
-            if isequal(fileName, 0)
-                src.Value = 'Deterministic Synthetic Speech';
-                guiState.audioSource = 'synthetic';
-                statusLabel.Text = 'WAV selection cancelled. Kept synthetic.';
-            else
-                guiState.customWavPath = fullfile(pathName, fileName);
-                guiState.audioSource = guiState.customWavPath;
-                statusLabel.Text = ['Loaded: ' fileName];
-            end
-        elseif contains(val, 'Microphone')
-            guiState.audioSource = 'mic';
-            statusLabel.Text = 'Microphone source configured (records upon simulation).';
+    function onSourceChanged(~, ~)
+        pathField.Enable = strcmp(sourceDropdown.Value, 'wav');
+        switch sourceDropdown.Value
+            case 'wav'
+                sourceHint.Text = 'Dosya yolunu yaz veya WAV seç düğmesini kullan.';
+            case 'mic'
+                sourceHint.Text = 'Başlatınca iki saniye boyunca konuş.';
+            otherwise
+                sourceHint.Text = 'Hazır örnek sinyal kullanılır.';
         end
     end
 
-    function onPcmChanged(src, ~)
-        val = src.Value;
-        if contains(val, '8-bit')
-            guiState.pcmBits = 8;
-        elseif contains(val, '4-bit')
-            guiState.pcmBits = 4;
-        elseif contains(val, '3-bit')
-            guiState.pcmBits = 3;
+    function onBrowseWav(~, ~)
+        sourceDropdown.Value = 'wav';
+        onSourceChanged([], []);
+        drawnow;
+        startFolder = fullfile(projectRoot, 'data', 'input');
+        if isfile(pathField.Value)
+            startFolder = pathField.Value;
         end
-        statusLabel.Text = sprintf('Configured %d-bit PCM.', guiState.pcmBits);
+        try
+            [fileName, folder] = uigetfile({'*.wav;*.WAV', 'WAV ses dosyaları'}, ...
+                                          'WAV dosyası seç', startFolder);
+            if ~isequal(fileName, 0)
+                pathField.Value = fullfile(folder, fileName);
+                statusLabel.Text = ['Seçilen dosya: ' fileName];
+            end
+        catch ME
+            statusLabel.Text = ['Dosya seçici açılamadı. Dosya yolunu yazabilirsin. ' ME.message];
+        end
     end
 
     function onSnrChanged(src, ~)
-        guiState.snrDB = round(src.Value, 1);
-        snrLabel.Text = sprintf('3. Channel SNR: %.1f dB (Es/N0)', guiState.snrDB);
+        snrLabel.Text = sprintf('Kanal SNR: %.1f dB (Es/N₀)', src.Value);
     end
 
     function onRunSingle(~, ~)
+        source = sourceDropdown.Value;
+        if strcmp(source, 'wav')
+            source = strtrim(pathField.Value);
+            [~, ~, extension] = fileparts(source);
+            if ~isfile(source) || ~strcmpi(extension, '.wav')
+                statusLabel.Text = 'Önce geçerli bir WAV dosyası seç veya tam yolunu yaz.';
+                return;
+            end
+        end
         setControlsEnabled(false);
-        statusLabel.Text = 'Running single end-to-end simulation...';
+        if strcmp(source, 'mic')
+            statusLabel.Text = 'Mikrofon kaydı başladı. Şimdi konuş.';
+        else
+            statusLabel.Text = 'Simülasyon çalışıyor…';
+        end
         drawnow;
 
         try
             cfg = struct();
-            cfg.source = guiState.audioSource;
+            cfg.source = source;
             cfg.fsTarget = guiState.fs;
             cfg.durationSec = guiState.duration;
-            cfg.pcmBits = guiState.pcmBits;
+            cfg.pcmBits = pcmDropdown.Value;
             cfg.mu = guiState.mu;
-            cfg.snrDB = guiState.snrDB;
+            cfg.snrDB = round(snrSlider.Value, 1);
             cfg.snrDefinition = 'EsN0';
             cfg.seed = 42;
 
             res = run_full_system(cfg);
             guiState.lastResults = res;
 
+            if strcmp(sourceDropdown.Value, 'wav')
+                [~, name, ext] = fileparts(source);
+                sourceName = [name ext];
+            else
+                sourceName = sourceDropdown.Items{strcmp(sourceDropdown.ItemsData, source)};
+            end
+            if strcmp(res.audioMeta.sourceType, 'synthetic_fallback')
+                sourceName = 'Örnek ses (mikrofon açılamadı)';
+            end
+            resultLabel.Text = sprintf('Son çalışma  ·  %s  ·  %d bit  ·  %.1f dB', ...
+                                       sourceName, cfg.pcmBits, cfg.snrDB);
+
             % Update Metrics
-            lblInput.Text = sprintf('Signal: %d samples, Fs=%d Hz', length(res.audioIn), res.fs);
-            lblSQNR.Text = sprintf('End-to-End SQNR: %.2f dB', res.sqnrEndToEnd);
-            lblCodedBER.Text = sprintf('Coded-Bit BER: %.4e (%d err)', res.berCodedBits, res.errCodedBits);
-            lblInfoBER.Text = sprintf('Info-Bit BER: %.4e (%d err)', res.berInfoBits, res.errInfoBits);
-            lblCorrected.Text = sprintf('SECDED Corrected: %d blocks', res.decodeStats.singleErrorCorrected);
-            lblUncorr.Text = sprintf('Uncorrectable: %d blocks', res.decodeStats.doubleErrorDetected);
+            lblInput.Text = sprintf('Giriş: %d örnek · %d Hz', length(res.audioIn), res.fs);
+            lblSQNR.Text = sprintf('Uçtan uca SQNR: %.2f dB', res.sqnrEndToEnd);
+            lblCodedBER.Text = sprintf('Düzeltme öncesi BER: %.3f%% (%d hata)', 100 * res.berCodedBits, res.errCodedBits);
+            lblInfoBER.Text = sprintf('Düzeltme sonrası BER: %.3f%% (%d hata)', 100 * res.berInfoBits, res.errInfoBits);
+            lblCorrected.Text = sprintf('Düzeltilen: %d blok', res.decodeStats.singleErrorCorrected);
+            lblUncorr.Text = sprintf('Düzeltilemeyen: %d blok', res.decodeStats.doubleErrorDetected);
 
             % Update Waveform plot
             cla(axWaveforms);
             nPlot = min(400, length(res.audioIn));
             tMs = (0:nPlot-1)' / res.fs * 1000;
-            plot(axWaveforms, tMs, res.audioIn(1:nPlot), 'b-', 'LineWidth', 1.8, 'DisplayName', 'Original Audio');
+            plot(axWaveforms, tMs, res.audioIn(1:nPlot), 'b-', 'LineWidth', 1.8, 'DisplayName', 'Giriş sesi');
             hold(axWaveforms, 'on');
-            stairs(axWaveforms, tMs, res.pcmQuantizedAudio(1:nPlot), 'g--', 'LineWidth', 1.2, 'DisplayName', 'PCM Quantized');
-            plot(axWaveforms, tMs, res.reconstructedAudio(1:nPlot), 'r:', 'LineWidth', 1.5, 'DisplayName', 'Received Reconstructed');
+            stairs(axWaveforms, tMs, res.pcmQuantizedAudio(1:nPlot), 'g--', 'LineWidth', 1.2, 'DisplayName', 'PCM sonrası');
+            plot(axWaveforms, tMs, res.reconstructedAudio(1:nPlot), 'r:', 'LineWidth', 1.5, 'DisplayName', 'Alınan ses');
             hold(axWaveforms, 'off');
             legend(axWaveforms, 'Location', 'northeast');
-            title(axWaveforms, sprintf('Waveforms: %d-bit PCM, SNR = %.1f dB, SQNR = %.2f dB', ...
-                  guiState.pcmBits, guiState.snrDB, res.sqnrEndToEnd));
+            xlabel(axWaveforms, 'Zaman (ms)');
+            ylabel(axWaveforms, 'Normalize genlik');
+            grid(axWaveforms, 'on');
+            title(axWaveforms, sprintf('İlk 50 ms · %d bit PCM · %.1f dB SNR · %.2f dB SQNR', ...
+                  cfg.pcmBits, cfg.snrDB, res.sqnrEndToEnd));
 
             % Update Constellation plot
             cla(axConst);
             numConstPlot = min(2000, length(res.rxSymbols));
             scatter(axConst, real(res.rxSymbols(1:numConstPlot)), imag(res.rxSymbols(1:numConstPlot)), ...
-                    15, [0.3 0.6 0.9], 'filled', 'DisplayName', sprintf('Noisy RX (%.1f dB)', guiState.snrDB));
+                    15, [0.3 0.6 0.9], 'filled', 'DisplayName', sprintf('Alınan noktalar (%.1f dB)', cfg.snrDB));
             hold(axConst, 'on');
             constIdeal = [(1+1j)/sqrt(2), (-1+1j)/sqrt(2), (-1-1j)/sqrt(2), (1-1j)/sqrt(2)];
             scatter(axConst, real(constIdeal), imag(constIdeal), 100, 'r', 'filled', 'MarkerEdgeColor', 'k', ...
-                    'LineWidth', 1.5, 'DisplayName', 'Ideal Points');
+                    'LineWidth', 1.5, 'DisplayName', 'İdeal noktalar');
             xline(axConst, 0, 'k--', 'Alpha', 0.5);
             yline(axConst, 0, 'k--', 'Alpha', 0.5);
             hold(axConst, 'off');
             legend(axConst, 'Location', 'northeast');
-            title(axConst, sprintf('Gray QPSK Constellation (SNR = %.1f dB)', guiState.snrDB));
+            xlabel(axConst, 'Eş faz (I)');
+            ylabel(axConst, 'Dik faz (Q)');
+            grid(axConst, 'on');
+            axis(axConst, 'equal');
+            title(axConst, sprintf('Alınan QPSK noktaları · SNR %.1f dB', cfg.snrDB));
 
             % Update DM vs ADM Tab
             updateDmTab(res.audioIn(1:min(1000, length(res.audioIn))));
 
             % Enable Playback & Export
+            vizPanel.SelectedTab = tabWaveforms;
             btnPlayOrig.Enable = 'on';
             btnPlayRec.Enable = 'on';
             btnExportAudio.Enable = 'on';
-            btnExportCsv.Enable = 'on';
 
             if strcmp(res.audioMeta.sourceType, 'synthetic_fallback')
-                statusLabel.Text = 'Microphone failed. Used synthetic audio.';
+                statusLabel.Text = 'Mikrofon açılamadı. Örnek ses kullanıldı.';
             else
-                statusLabel.Text = 'Simulation finished successfully.';
+                statusLabel.Text = 'Simülasyon tamamlandı. Giriş ile alınan sesi karşılaştırabilirsin.';
             end
         catch ME
-            statusLabel.Text = ['Error: ' ME.message];
-            uialert(fig, ME.message, 'Simulation Failed');
+            statusLabel.Text = ['Simülasyon hatası: ' ME.message];
+            uialert(fig, ME.message, 'Simülasyon tamamlanamadı');
         end
         setControlsEnabled(true);
     end
@@ -301,24 +346,32 @@ function fig = Project7_GUI()
         nSub = min(300, length(subAudio));
 
         cla(axDM1);
-        plot(axDM1, tMs(1:nSub), subAudio(1:nSub), 'k-', 'LineWidth', 2, 'DisplayName', 'Original');
+        plot(axDM1, tMs(1:nSub), subAudio(1:nSub), 'k-', 'LineWidth', 2, 'DisplayName', 'Giriş');
         hold(axDM1, 'on');
-        plot(axDM1, tMs(1:nSub), dmRec(1:nSub), 'r--', 'LineWidth', 1.2, 'DisplayName', 'Linear DM');
-        plot(axDM1, tMs(1:nSub), admRec(1:nSub), 'b-', 'LineWidth', 1.2, 'DisplayName', 'Adaptive DM');
+        plot(axDM1, tMs(1:nSub), dmRec(1:nSub), 'r--', 'LineWidth', 1.2, 'DisplayName', 'Sabit adımlı DM');
+        plot(axDM1, tMs(1:nSub), admRec(1:nSub), 'b-', 'LineWidth', 1.2, 'DisplayName', 'Uyarlamalı DM');
         hold(axDM1, 'off');
         legend(axDM1, 'Location', 'northeast');
+        title(axDM1, 'Sinyal takibi');
+        xlabel(axDM1, 'Zaman (ms)');
+        ylabel(axDM1, 'Genlik');
+        grid(axDM1, 'on');
 
         cla(axDM2);
-        plot(axDM2, tMs(1:nSub), subAudio(1:nSub) - dmRec(1:nSub), 'r--', 'LineWidth', 1.2, 'DisplayName', 'Linear DM Error');
+        plot(axDM2, tMs(1:nSub), subAudio(1:nSub) - dmRec(1:nSub), 'r--', 'LineWidth', 1.2, 'DisplayName', 'DM hatası');
         hold(axDM2, 'on');
-        plot(axDM2, tMs(1:nSub), subAudio(1:nSub) - admRec(1:nSub), 'b-', 'LineWidth', 1.2, 'DisplayName', 'ADM Error');
+        plot(axDM2, tMs(1:nSub), subAudio(1:nSub) - admRec(1:nSub), 'b-', 'LineWidth', 1.2, 'DisplayName', 'ADM hatası');
         hold(axDM2, 'off');
         legend(axDM2, 'Location', 'northeast');
+        title(axDM2, 'Sinyal takip hatası');
+        xlabel(axDM2, 'Zaman (ms)');
+        ylabel(axDM2, 'Hata');
+        grid(axDM2, 'on');
     end
 
     function onRunSweep(~, ~)
         setControlsEnabled(false);
-        statusLabel.Text = 'Running 0 to 10 dB Monte Carlo BER sweep...';
+        statusLabel.Text = '0–10 dB aralığında bit hataları ölçülüyor…';
         drawnow;
 
         try
@@ -345,25 +398,29 @@ function fig = Project7_GUI()
             pUnc(pUnc == 0) = floorV;
 
             semilogy(axBER, sweep.snrRange, pCoded, 'b-s', 'LineWidth', 1.8, 'MarkerSize', 7, ...
-                     'DisplayName', 'Coded Bits (before decoding)');
+                     'DisplayName', 'Düzeltme öncesi');
             hold(axBER, 'on');
             semilogy(axBER, sweep.snrRange, pInfo, 'r-o', 'LineWidth', 2.0, 'MarkerSize', 7, ...
-                     'DisplayName', 'Info Bits ((8,4) SECDED output)');
+                     'DisplayName', 'SECDED sonrası');
             semilogy(axBER, sweep.snrRange, pUnc, 'k--^', 'LineWidth', 1.4, 'MarkerSize', 6, ...
-                     'DisplayName', 'Uncoded QPSK');
+                     'DisplayName', 'Kodlamasız QPSK');
             semilogy(axBER, sweep.snrRange, pTheo, 'm:', 'LineWidth', 2.0, ...
-                     'DisplayName', 'Theoretical Gray QPSK');
+                     'DisplayName', 'Kuramsal QPSK');
             hold(axBER, 'off');
             legend(axBER, 'Location', 'southwest');
+            xlabel(axBER, 'Kanal SNR (Es/N₀, dB)');
+            ylabel(axBER, 'Bit hata oranı (BER)');
+            grid(axBER, 'on');
             set(axBER, 'YScale', 'log');
             ylim(axBER, [5e-7 1.0]);
-            title(axBER, 'Monte Carlo BER vs SNR (0 to 10 dB, Es/N0)');
+            title(axBER, 'Gürültüye göre bit hata oranı');
 
             btnExportCsv.Enable = 'on';
-            statusLabel.Text = 'BER sweep completed!';
+            vizPanel.SelectedTab = tabBER;
+            statusLabel.Text = 'BER taraması tamamlandı. Sonuçları CSV olarak kaydedebilirsin.';
         catch ME
-            statusLabel.Text = ['Sweep failed: ' ME.message];
-            uialert(fig, ME.message, 'BER Sweep Error');
+            statusLabel.Text = ['BER taraması hatası: ' ME.message];
+            uialert(fig, ME.message, 'BER taraması tamamlanamadı');
         end
         setControlsEnabled(true);
     end
@@ -376,14 +433,14 @@ function fig = Project7_GUI()
             else
                 sound(res.audioIn, res.fs);
             end
-            statusLabel.Text = 'Playing original audio...';
+            statusLabel.Text = 'Giriş sesi çalıyor…';
         end
     end
 
     function onPlayRec(~, ~)
         if ~isempty(guiState.lastResults)
             sound(guiState.lastResults.reconstructedAudio, guiState.lastResults.fs);
-            statusLabel.Text = 'Playing received/reconstructed audio...';
+            statusLabel.Text = 'Alınan ses çalıyor…';
         end
     end
 
@@ -392,13 +449,13 @@ function fig = Project7_GUI()
         outFolder = fullfile(projectRoot, 'data', 'output');
         if ~exist(outFolder, 'dir'), mkdir(outFolder); end
         fPath = fullfile(outFolder, sprintf('gui_audio_%dbit_snr%.1fdB.wav', ...
-                                           guiState.pcmBits, guiState.snrDB));
+                                           guiState.lastResults.config.pcmBits, guiState.lastResults.config.snrDB));
         try
             audiowrite(fPath, guiState.lastResults.reconstructedAudio, guiState.lastResults.fs);
-            statusLabel.Text = ['Saved audio: ' fPath];
-            uialert(fig, ['Reconstructed audio saved to: ' fPath], 'Audio Export Success');
+            statusLabel.Text = ['Ses kaydedildi: ' fPath];
+            uialert(fig, ['Alınan ses şu konuma kaydedildi: ' fPath], 'Ses kaydedildi');
         catch ME
-            uialert(fig, ME.message, 'Export Error');
+            uialert(fig, ME.message, 'Kaydetme hatası');
         end
     end
 
@@ -416,11 +473,11 @@ function fig = Project7_GUI()
                             s.snrRange(k), s.berCodedBits(k), s.berInfoBits(k), s.berUncoded(k), s.berTheoretical(k));
                 end
                 fclose(fid);
-                statusLabel.Text = ['Exported CSV: ' csvOut];
-                uialert(fig, ['Sweep results saved to: ' csvOut], 'CSV Export Success');
+                statusLabel.Text = ['BER tablosu kaydedildi: ' csvOut];
+                uialert(fig, ['Tarama sonuçları şu konuma kaydedildi: ' csvOut], 'BER tablosu kaydedildi');
             end
         else
-            statusLabel.Text = 'Run a BER sweep first to export CSV.';
+            statusLabel.Text = 'CSV kaydetmek için önce BER taramasını çalıştır.';
         end
     end
 
@@ -432,5 +489,7 @@ function fig = Project7_GUI()
         sourceDropdown.Enable = str;
         pcmDropdown.Enable = str;
         snrSlider.Enable = str;
+        browseButton.Enable = str;
+        pathField.Enable = enabled && strcmp(sourceDropdown.Value, 'wav');
     end
 end
