@@ -3,7 +3,7 @@ function fig = Project7_GUI()
 %
 % Features:
 %   - Audio input selection: Synthetic audio, WAV file picker, Microphone recording.
-%   - Parameter configuration: PCM bit depth (3, 4, 8 bits), mu=255, SNR (0 to 10 dB).
+%   - Parameter configuration: PCM bit depth (3, 4, 8, 16 bits), mu=255, SNR (0 to 20 dB).
 %   - Simulation actions: Single-run execution, full 0-10 dB BER Monte Carlo sweep.
 %   - Visualizations: Audio waveforms, QPSK constellation, BER vs SNR curves, DM/ADM.
 %   - Audio playback: Listen to original vs received/reconstructed audio.
@@ -22,7 +22,7 @@ function fig = Project7_GUI()
     end
     addpath(genpath(fullfile(projectRoot, 'src')));
 
-    guiState = struct('fs', 8000, 'duration', 2, 'mu', 255, ...
+    guiState = struct('fs', 8000, 'duration', 5, 'mu', 255, 'micAudio', [], ...
                       'lastResults', [], 'lastSweepResults', []);
 
     ink = [0.10 0.17 0.27];
@@ -32,8 +32,10 @@ function fig = Project7_GUI()
     accent = [0.08 0.34 0.67];
     teal = [0.00 0.44 0.40];
 
-    fig = uifigure('Name', 'Dijital haberleşme laboratuvarı', ...
-                   'Position', [75 60 1160 740], 'Color', canvas);
+    projectTitle = 'EED 4101 - DIGITAL COMMUNICATION Lab Projesi';
+    fig = uifigure('Name', projectTitle, ...
+                   'Position', [75 60 1160 740], 'WindowState', 'maximized', ...
+                   'Color', canvas);
 
     mainGrid = uigridlayout(fig, [3 2]);
     mainGrid.RowHeight = {65, '1x', 36};
@@ -50,15 +52,15 @@ function fig = Project7_GUI()
     header.Padding = [12 5 12 5];
     header.RowSpacing = 0;
     header.BackgroundColor = ink;
-    uilabel(header, 'Text', 'Dijital haberleşme laboratuvarı', ...
+    uilabel(header, 'Text', projectTitle, ...
             'FontSize', 23, 'FontWeight', 'bold', 'FontColor', white);
     uilabel(header, 'Text', 'Ses iletimi  /  PCM · SECDED · QPSK', ...
             'FontColor', [0.76 0.84 0.93], 'FontSize', 12);
 
-    ctrlGrid = uigridlayout(mainGrid, [14 1]);
+    ctrlGrid = uigridlayout(mainGrid, [15 1]);
     ctrlGrid.Layout.Row = 2;
     ctrlGrid.Layout.Column = 1;
-    ctrlGrid.RowHeight = {24, 30, 30, 30, 20, 30, 22, 33, 38, 32, 24, 32, 32, '1x'};
+    ctrlGrid.RowHeight = {24, 30, 30, 32, 36, 20, 30, 22, 33, 38, 32, 24, 32, 32, '1x'};
     ctrlGrid.Scrollable = 'on';
     ctrlGrid.Padding = [14 11 14 11];
     ctrlGrid.RowSpacing = 6;
@@ -66,8 +68,8 @@ function fig = Project7_GUI()
 
     uilabel(ctrlGrid, 'Text', 'Ses kaynağı', 'FontSize', 16, 'FontWeight', 'bold', 'FontColor', ink);
     sourceDropdown = uidropdown(ctrlGrid, ...
-        'Items', {'Örnek ses', 'WAV dosyası', 'Mikrofon (2 sn)'}, ...
-        'ItemsData', {'synthetic', 'wav', 'mic'}, 'Value', 'synthetic', ...
+        'Items', {'Örnek ses', 'WAV dosyası', 'Mikrofon (5 sn)'}, ...
+        'ItemsData', {'synthetic', 'wav', 'mic'}, 'Value', 'mic', ...
         'ValueChangedFcn', @onSourceChanged);
     fileGrid = uigridlayout(ctrlGrid, [1 2]);
     fileGrid.ColumnWidth = {'1x', 82};
@@ -75,17 +77,19 @@ function fig = Project7_GUI()
     pathField = uieditfield(fileGrid, 'text', 'Placeholder', '/klasör/ses.wav', ...
         'Tooltip', 'WAV dosyasının tam yolunu yapıştırabilirsin.', 'Enable', 'off');
     browseButton = uibutton(fileGrid, 'Text', 'WAV seç…', 'ButtonPushedFcn', @onBrowseWav);
-    sourceHint = uilabel(ctrlGrid, 'Text', 'Hazır örnek sinyal kullanılır.', ...
+    recordButton = uibutton(ctrlGrid, 'Text', 'Mikrofonu kaydet (5 sn)', ...
+        'ButtonPushedFcn', @onRecordMic);
+    sourceHint = uilabel(ctrlGrid, ...
         'FontColor', muted, 'WordWrap', 'on');
 
     uilabel(ctrlGrid, 'Text', 'Ses çözünürlüğü (PCM)', 'FontWeight', 'bold', 'FontColor', ink);
     pcmDropdown = uidropdown(ctrlGrid, 'Items', {'8 bit · 256 seviye', '4 bit · 16 seviye', ...
-        '3 bit · 8 seviye'}, 'ItemsData', [8 4 3], 'Value', 8);
+        '3 bit · 8 seviye', '16 bit · 65.536 seviye'}, 'ItemsData', [8 4 3 16], 'Value', 8);
     snrLabel = uilabel(ctrlGrid, 'Text', 'Kanal SNR: 6.0 dB (Es/N₀)', ...
         'FontWeight', 'bold', 'FontColor', ink, ...
         'Tooltip', 'Düşük SNR daha gürültülü kanal demektir.');
-    snrSlider = uislider(ctrlGrid, 'Limits', [0 10], 'Value', 6, 'MajorTicks', 0:2:10, ...
-        'MinorTicks', 0:10, 'ValueChangedFcn', @onSnrChanged);
+    snrSlider = uislider(ctrlGrid, 'Limits', [0 20], 'Value', 6, 'MajorTicks', 0:4:20, ...
+        'MinorTicks', 0:20, 'ValueChangedFcn', @onSnrChanged);
 
     % 4. Simulation Action Buttons
     btnRunSingle = uibutton(ctrlGrid, 'push', 'Text', 'Simülasyonu başlat', ...
@@ -101,7 +105,7 @@ function fig = Project7_GUI()
     % 5. Audio Playback Buttons
     playGrid = uigridlayout(ctrlGrid, [1 2]);
     playGrid.Padding = [0 0 0 0];
-    btnPlayOrig = uibutton(playGrid, 'push', 'Text', 'Girişi dinle', ...
+    btnPlayOrig = uibutton(playGrid, 'push', 'Text', 'Girişi dinle (8 kHz)', ...
                            'ButtonPushedFcn', @onPlayOrig, 'Enable', 'off');
     btnPlayRec = uibutton(playGrid, 'push', 'Text', 'Alınan sesi dinle', ...
                           'ButtonPushedFcn', @onPlayRec, 'Enable', 'off');
@@ -144,12 +148,25 @@ function fig = Project7_GUI()
 
     % Tab 1: Waveforms
     tabWaveforms = uitab(vizPanel, 'Title', 'Ses dalgaları');
-    gridWaveforms = uigridlayout(tabWaveforms, [1 1]);
-    axWaveforms = uiaxes(gridWaveforms);
-    title(axWaveforms, 'Ses sinyalleri · ilk 50 ms');
-    xlabel(axWaveforms, 'Zaman (ms)');
-    ylabel(axWaveforms, 'Normalize genlik');
-    grid(axWaveforms, 'on');
+    gridWaveforms = uigridlayout(tabWaveforms, [4 1]);
+    gridWaveforms.RowHeight = {30, '1x', '1x', '1x'};
+    gridWaveforms.RowSpacing = 6;
+    waveView = uidropdown(gridWaveforms, ...
+        'Items', {'Tüm kayıt · dalga şekli', 'Tüm kayıt · ses seviyesi (dBFS)', ...
+                  'En güçlü 50 ms · dalga şekli', 'İlk 50 ms · dalga şekli'}, ...
+        'ItemsData', {'full', 'level', 'active', 'start'}, 'Value', 'full', ...
+        'ValueChangedFcn', @updateWaveforms);
+    waveformTitles = {'Giriş sesi', 'PCM sonrası', 'Alınan ses'};
+    waveformColors = [accent; teal; 0.79 0.22 0.12];
+    axWaveforms = gobjects(1, 3);
+    for k = 1:3
+        axWaveforms(k) = uiaxes(gridWaveforms);
+        title(axWaveforms(k), waveformTitles{k});
+        ylabel(axWaveforms(k), 'Genlik');
+        grid(axWaveforms(k), 'on');
+    end
+    xlabel(axWaveforms(3), 'Zaman (s)');
+    linkaxes(axWaveforms, 'x');
 
     % Tab 2: QPSK Constellation
     tabConst = uitab(vizPanel, 'Title', 'QPSK noktaları');
@@ -184,24 +201,46 @@ function fig = Project7_GUI()
     xlabel(axDM2, 'Zaman (ms)'); ylabel(axDM2, 'Error');
     grid(axDM2, 'on');
 
-    % Initialize with a fast synthetic smoke test
-    try
-        onRunSingle([], []);
-    catch
-        % Safe fallback if headless
-    end
-
-    %% ================= CALLBACK IMPLEMENTATIONS =================
+    resultLabel.Text = 'Henüz simülasyon yapılmadı';
+    onSourceChanged([], []);
 
     function onSourceChanged(~, ~)
         pathField.Enable = strcmp(sourceDropdown.Value, 'wav');
+        recordButton.Enable = strcmp(sourceDropdown.Value, 'mic');
         switch sourceDropdown.Value
             case 'wav'
                 sourceHint.Text = 'Dosya yolunu yaz veya WAV seç düğmesini kullan.';
             case 'mic'
-                sourceHint.Text = 'Başlatınca iki saniye boyunca konuş.';
+                if isempty(guiState.micAudio)
+                    sourceHint.Text = 'Önce mikrofon kaydı al.';
+                else
+                    sourceHint.Text = 'Kayıt hazır. PCM ve SNR ayarlarını değiştirip tekrar çalıştırabilirsin.';
+                end
             otherwise
                 sourceHint.Text = 'Hazır örnek sinyal kullanılır.';
+        end
+    end
+
+    function onRecordMic(~, ~)
+        setControlsEnabled(false);
+        restoreControls = onCleanup(@() setControlsEnabled(true));
+        statusLabel.Text = 'Mikrofon kaydı başlıyor. 5 saniye boyunca konuş.';
+        drawnow;
+        try
+            [recording, ~, meta] = audio_input('mic', guiState.fs, guiState.duration);
+            if strcmp(meta.sourceType, 'synthetic_fallback')
+                error('Project7_GUI:MicrophoneFailed', '%s', meta.errorWarning);
+            end
+            guiState.micAudio = recording;
+            onSourceChanged([], []);
+            statusLabel.Text = 'Kayıt hazır. Simülasyonu başlatabilirsin.';
+        catch ME
+            uialert(fig, ME.message, 'Mikrofon kaydı alınamadı');
+            if isempty(guiState.micAudio)
+                statusLabel.Text = 'Mikrofon kaydı alınamadı.';
+            else
+                statusLabel.Text = 'Yeni kayıt alınamadı. Önceki kayıt kullanılabilir.';
+            end
         end
     end
 
@@ -239,12 +278,15 @@ function fig = Project7_GUI()
                 return;
             end
         end
-        setControlsEnabled(false);
         if strcmp(source, 'mic')
-            statusLabel.Text = 'Mikrofon kaydı başladı. Şimdi konuş.';
-        else
-            statusLabel.Text = 'Simülasyon çalışıyor…';
+            if isempty(guiState.micAudio)
+                statusLabel.Text = 'Önce Mikrofonu kaydet (5 sn) düğmesine bas.';
+                return;
+            end
+            source = guiState.micAudio;
         end
+        setControlsEnabled(false);
+        statusLabel.Text = 'Simülasyon çalışıyor…';
         drawnow;
 
         try
@@ -265,10 +307,7 @@ function fig = Project7_GUI()
                 [~, name, ext] = fileparts(source);
                 sourceName = [name ext];
             else
-                sourceName = sourceDropdown.Items{strcmp(sourceDropdown.ItemsData, source)};
-            end
-            if strcmp(res.audioMeta.sourceType, 'synthetic_fallback')
-                sourceName = 'Örnek ses (mikrofon açılamadı)';
+                sourceName = sourceDropdown.Items{strcmp(sourceDropdown.ItemsData, sourceDropdown.Value)};
             end
             resultLabel.Text = sprintf('Son çalışma  ·  %s  ·  %d bit  ·  %.1f dB', ...
                                        sourceName, cfg.pcmBits, cfg.snrDB);
@@ -281,21 +320,7 @@ function fig = Project7_GUI()
             lblCorrected.Text = sprintf('Düzeltilen: %d blok', res.decodeStats.singleErrorCorrected);
             lblUncorr.Text = sprintf('Düzeltilemeyen: %d blok', res.decodeStats.doubleErrorDetected);
 
-            % Update Waveform plot
-            cla(axWaveforms);
-            nPlot = min(400, length(res.audioIn));
-            tMs = (0:nPlot-1)' / res.fs * 1000;
-            plot(axWaveforms, tMs, res.audioIn(1:nPlot), 'b-', 'LineWidth', 1.8, 'DisplayName', 'Giriş sesi');
-            hold(axWaveforms, 'on');
-            stairs(axWaveforms, tMs, res.pcmQuantizedAudio(1:nPlot), 'g--', 'LineWidth', 1.2, 'DisplayName', 'PCM sonrası');
-            plot(axWaveforms, tMs, res.reconstructedAudio(1:nPlot), 'r:', 'LineWidth', 1.5, 'DisplayName', 'Alınan ses');
-            hold(axWaveforms, 'off');
-            legend(axWaveforms, 'Location', 'northeast');
-            xlabel(axWaveforms, 'Zaman (ms)');
-            ylabel(axWaveforms, 'Normalize genlik');
-            grid(axWaveforms, 'on');
-            title(axWaveforms, sprintf('İlk 50 ms · %d bit PCM · %.1f dB SNR · %.2f dB SQNR', ...
-                  cfg.pcmBits, cfg.snrDB, res.sqnrEndToEnd));
+            updateWaveforms([], []);
 
             % Update Constellation plot
             cla(axConst);
@@ -325,16 +350,83 @@ function fig = Project7_GUI()
             btnPlayRec.Enable = 'on';
             btnExportAudio.Enable = 'on';
 
-            if strcmp(res.audioMeta.sourceType, 'synthetic_fallback')
-                statusLabel.Text = 'Mikrofon açılamadı. Örnek ses kullanıldı.';
-            else
-                statusLabel.Text = 'Simülasyon tamamlandı. Giriş ile alınan sesi karşılaştırabilirsin.';
-            end
+            statusLabel.Text = 'Simülasyon tamamlandı. Giriş ile alınan sesi karşılaştırabilirsin.';
         catch ME
             statusLabel.Text = ['Simülasyon hatası: ' ME.message];
             uialert(fig, ME.message, 'Simülasyon tamamlanamadı');
         end
         setControlsEnabled(true);
+    end
+
+    function updateWaveforms(~, ~)
+        res = guiState.lastResults;
+        if isempty(res)
+            return;
+        end
+
+        nSamples = numel(res.audioIn);
+        windowSize = min(nSamples, round(0.050 * res.fs));
+        samples = 1:nSamples;
+        if strcmp(waveView.Value, 'active')
+            energy = movsum(res.audioIn.^2, [0 windowSize-1], 'Endpoints', 'discard');
+            [~, firstSample] = max(energy);
+            samples = firstSample:firstSample + windowSize - 1;
+        elseif strcmp(waveView.Value, 'start')
+            samples = 1:windowSize;
+        end
+
+        t = (samples - 1) / res.fs;
+        timeLabel = 'Zaman (s)';
+        if ismember(waveView.Value, {'active', 'start'})
+            t = t * 1000;
+            timeLabel = 'Zaman (ms)';
+        end
+
+        signals = {res.audioIn, res.pcmQuantizedAudio, res.reconstructedAudio};
+        showLevel = strcmp(waveView.Value, 'level');
+        step = t(2) - t(1);
+        if showLevel
+            % 25 ms RMS windows with a 5 ms hop. Reference: amplitude 1.
+            rmsWindow = round(0.025 * res.fs);
+            hop = max(1, round(0.005 * res.fs));
+            plotSamples = 1:hop:nSamples;
+            t = t(plotSamples);
+            endTime = nSamples / res.fs;
+        else
+            endTime = t(end) + step;
+        end
+        fullWaveform = strcmp(waveView.Value, 'full');
+        fullLimits = [-0.06 0.10];
+        linkaxes(axWaveforms, 'off');
+        for k = 1:3
+            ax = axWaveforms(k);
+            cla(ax, 'reset');
+            if showLevel
+                power = movmean(signals{k}.^2, rmsWindow);
+                level = 10 * log10(max(power(plotSamples), 1e-8));
+                area(ax, t, level, -80, 'FaceColor', waveformColors(k, :), ...
+                     'FaceAlpha', 0.20, 'EdgeColor', waveformColors(k, :), 'LineWidth', 1.2);
+                ylim(ax, [-80 0]);
+                ylabel(ax, 'RMS (dBFS)');
+            else
+                plot(ax, t, signals{k}(samples), 'Color', waveformColors(k, :));
+                if fullWaveform
+                    ylim(ax, fullLimits);
+                else
+                    ylim(ax, [-1 1]);
+                end
+                ylabel(ax, 'Normalize genlik');
+            end
+            axisTitle = waveformTitles{k};
+            if fullWaveform && any(signals{k} < fullLimits(1) | signals{k} > fullLimits(2))
+                axisTitle = [axisTitle ' · bazı tepeler görünüm dışında'];
+            end
+            title(ax, axisTitle);
+            xlim(ax, [t(1) endTime]);
+            grid(ax, 'on');
+        end
+        xlabel(axWaveforms(3), timeLabel);
+        linkaxes(axWaveforms, 'x');
     end
 
     function updateDmTab(subAudio)
@@ -428,11 +520,7 @@ function fig = Project7_GUI()
     function onPlayOrig(~, ~)
         if ~isempty(guiState.lastResults)
             res = guiState.lastResults;
-            if isfield(res.audioMeta, 'microphoneRecording')
-                sound(res.audioMeta.microphoneRecording, res.audioMeta.originalFs);
-            else
-                sound(res.audioIn, res.fs);
-            end
+            sound(res.audioIn, res.fs);
             statusLabel.Text = 'Giriş sesi çalıyor…';
         end
     end
@@ -490,6 +578,7 @@ function fig = Project7_GUI()
         pcmDropdown.Enable = str;
         snrSlider.Enable = str;
         browseButton.Enable = str;
+        recordButton.Enable = enabled && strcmp(sourceDropdown.Value, 'mic');
         pathField.Enable = enabled && strcmp(sourceDropdown.Value, 'wav');
     end
 end

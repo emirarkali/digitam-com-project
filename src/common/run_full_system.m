@@ -14,7 +14,7 @@ function results = run_full_system(config)
 %     .source        - 'synthetic' (default), filepath, 'mic', or numeric vector.
 %     .fsTarget      - Sampling rate in Hz (default: 8000).
 %     .durationSec   - Audio duration in seconds (default: 10.0).
-%     .pcmBits       - Quantization bit depth: 3, 4, or 8 (default: 8).
+%     .pcmBits       - Quantization bit depth: 3, 4, 8, or 16 (default: 8).
 %     .mu            - mu-law companding parameter (default: 255).
 %     .snrDB         - Channel SNR in dB (default: 5.0).
 %     .snrDefinition - 'EsN0' (default) or 'EbN0'.
